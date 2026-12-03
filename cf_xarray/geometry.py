@@ -209,7 +209,7 @@ def decode_geometries(encoded: xr.Dataset) -> xr.Dataset:
         )
 
     todrop: list[Hashable] = []
-    decoded = xr.Dataset()
+    decoded = xr.Dataset(attrs=encoded.attrs)
     for container_name in containers:
         enc_geom_var = encoded[container_name]
         geom_attrs = enc_geom_var.attrs
@@ -351,7 +351,7 @@ def encode_geometries(ds: xr.Dataset):
         # a geometry variable of the right name at decode-time.
         variables[container_name].attrs["variable_name"] = name
 
-    encoded = xr.Dataset(variables).set_coords(
+    encoded = xr.Dataset(variables, attrs=ds.attrs).set_coords(
         set(ds._coord_names) - set(geom_var_names)
     )
 

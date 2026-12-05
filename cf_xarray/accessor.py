@@ -862,6 +862,11 @@ def _get_indexes(obj: DataArray | Dataset, key: Hashable) -> list[Hashable]:
     return [k for k in _get_all(obj, key) if k in obj._indexes]
 
 
+def _get_indexer_keys(obj: DataArray | Dataset, key: Hashable) -> list[Hashable]:
+    """CF names that resolve to dimensions or indexed coordinates."""
+    return [k for k in _get_all(obj, key) if k in obj.dims or k in obj._indexes]
+
+
 def _get_coords(obj: DataArray | Dataset, key: Hashable) -> list[Hashable]:
     """
     One or more of ('X', 'Y', 'Z', 'T', 'longitude', 'latitude', 'vertical', 'time',
@@ -913,6 +918,7 @@ _DEFAULT_KEY_MAPPERS: Mapping[str, tuple[Mapper, ...]] = {
     "labels": (_get_indexes,),  # drop_sel
     "coords": (_get_dims,),  # interp
     "indexers": (_get_dims,),  # sel, isel, reindex
+    "indexers_kwargs": (_get_indexer_keys,),
     #  "indexes": (_single(_get_dims),),  # set_index this decodes keys but not values
     "dims_or_levels": (_get_dims,),  # reset_index
     "window": (_get_dims,),  # rolling_exp

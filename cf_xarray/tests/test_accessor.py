@@ -517,6 +517,21 @@ def test_kwargs_methods(obj):
     assert_identical(expected, actual)
 
 
+def test_indexer_kwargs_with_longitude_bounds() -> None:
+    ds = xr.Dataset(
+        coords={
+            "lon": ("lon", [10, 20], {"units": "degrees_east", "bounds": "lon_bnds"}),
+            "lon_bnds": (("lon", "nv"), [[5, 15], [15, 25]], {"units": "degrees_east"}),
+        }
+    )
+    assert_identical(ds.cf.isel(longitude=1), ds.isel(lon=1))
+    assert_identical(ds.cf.sel(longitude=20), ds.sel(lon=20))
+
+    # Label selection also accepts coordinates indexed along another dimension.
+    indexed = ds.rename_dims(lon="x")
+    assert_identical(indexed.cf.sel(longitude=20), indexed.sel(lon=20))
+
+
 @pytest.mark.parametrize("obj", objects)
 def test_dictionary_indexing(obj):
     with raise_if_dask_computes():

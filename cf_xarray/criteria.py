@@ -40,7 +40,7 @@ geometry_var_criteria: Mapping[str, Mapping[str, Any]] = {
     **{k: {"geometry_type": k} for k in _GEOMETRY_TYPES},
 }
 
-coordinate_criteria: MutableMapping[str, MutableMapping[str, tuple]] = {
+coordinate_criteria: MutableMapping[str, MutableMapping[str, Any]] = {
     "latitude": {
         "standard_name": ("latitude",),
         "units": (
@@ -88,6 +88,7 @@ coordinate_criteria: MutableMapping[str, MutableMapping[str, tuple]] = {
         "axis": ("Z",),
         "cartesian_axis": ("Z",),
         "grads_dim": ("z",),
+        "formula_terms": re.compile(r"\S"),
     },
     "vertical": {
         "standard_name": (

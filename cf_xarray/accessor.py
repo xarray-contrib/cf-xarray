@@ -361,6 +361,7 @@ def _get_axis_coord(obj: DataArray | Dataset, key: str) -> list[str]:
        - `_CoordinateAxisType` (from THREDDS)
        - `axis` (CF option)
        - `positive` (CF standard for non-pressure vertical coordinate)
+       - `formula_terms` (CF standard for parametric vertical coordinate)
 
     References
     ----------
@@ -395,13 +396,18 @@ def _get_axis_coord(obj: DataArray | Dataset, key: str) -> list[str]:
         var = crds[coord]
         if key in coordinate_criteria:
             for criterion, expected in coordinate_criteria[key].items():
-                if var.attrs.get(criterion, None) in expected:
-                    results.update((coord,))
-                if criterion == "units":
-                    # deal with pint-backed objects
-                    units = getattr(var.variable._data, "units", None)
-                    if units in expected:
+                attr_value = var.attrs.get(criterion, None)
+                if hasattr(expected, "search"):
+                    if isinstance(attr_value, str) and expected.search(attr_value):
                         results.update((coord,))
+                else:
+                    if attr_value in expected:
+                        results.update((coord,))
+                    if criterion == "units":
+                        # deal with pint-backed objects
+                        units = getattr(var.variable._data, "units", None)
+                        if units in expected:
+                            results.update((coord,))
 
     if key in ["X", "Y", "Z"] and "grid_topology" in obj.cf.cf_roles:
         sgrid_axes = sgrid.parse_axes(obj)

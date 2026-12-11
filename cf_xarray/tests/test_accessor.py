@@ -1866,6 +1866,51 @@ def test_formula_terms() -> None:
         romsds["zeta"].cf.formula_terms
 
 
+def test_formula_terms_identifies_z_axis() -> None:
+    ds = xr.Dataset(
+        {"temp": (("foo", "x"), np.ones((2, 3)))},
+        coords={
+            "foo": (
+                "foo",
+                [0.1, 0.9],
+                {"formula_terms": "s: foo eta: zeta depth: h"},
+            ),
+            "x": ("x", [0, 1, 2], {"axis": "X"}),
+        },
+    )
+    assert ds.cf.axes == {"X": ["x"], "Z": ["foo"]}
+    assert_identical(ds.cf["Z"], ds["foo"])
+    assert ds["temp"].cf.axes == {"X": ["x"], "Z": ["foo"]}
+    assert_identical(ds["temp"].cf.mean("Z"), ds["temp"].mean("foo"))
+
+    # Removing standard_name from a parametric vertical coord keeps it identified as Z
+    s_rho = romsds["s_rho"].copy(deep=True)
+    del s_rho.attrs["standard_name"]
+    del s_rho.coords["s_rho"].attrs["standard_name"]
+    assert s_rho.cf.axes == {"Z": ["s_rho"]}
+
+    # guess_coord_axis does not mis-tag a coordinate already identified as Z via formula_terms
+    ds_ambig_name = xr.Dataset(
+        coords={
+            "x_level": (
+                "x_level",
+                [0.1, 0.9],
+                {"formula_terms": "s: x_level eta: zeta depth: h"},
+            )
+        }
+    )
+    guessed = ds_ambig_name.cf.guess_coord_axis()
+    assert guessed.cf.axes == {"Z": ["x_level"]}
+    assert "axis" not in guessed["x_level"].attrs
+
+    # Empty, whitespace-only, or non-string formula_terms should not match Z
+    for bad_value in ("", "   ", None):
+        ds_bad = xr.Dataset(
+            coords={"foo": ("foo", [0.1, 0.9], {"formula_terms": bad_value})}
+        )
+        assert ds_bad.cf.axes == {}
+
+
 def test_standard_name_mapper() -> None:
     da = xr.DataArray(
         np.arange(6),

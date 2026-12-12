@@ -13,6 +13,10 @@ OPTIONS: MutableMapping[str, Any] = {
     "warn_on_missing_variables": True,
 }
 
+# bumped on every OPTIONS update, so set_options can tell whether its
+# values are still the ones in effect when its block is entered
+_OPTIONS_VERSION = 0
+
 
 class set_options:  # numpydoc ignore=PR01,PR02
     """
@@ -53,9 +57,11 @@ class set_options:  # numpydoc ignore=PR01,PR02
                     f"argument name {k!r} is not in the set of valid options {set(OPTIONS)!r}"
                 )
             self.old[k] = OPTIONS[k]
-        self._apply_update(kwargs)
+        self._update = self._apply_update(kwargs)
+        self._version = _OPTIONS_VERSION
 
     def _apply_update(self, options_dict):
+        global _OPTIONS_VERSION
         options_dict = copy.deepcopy(options_dict)
         for k in options_dict:
             if k == "custom_criteria":
@@ -63,9 +69,18 @@ class set_options:  # numpydoc ignore=PR01,PR02
                     options_dict["custom_criteria"], allowed=(tuple, list)
                 )
         OPTIONS.update(options_dict)
+        _OPTIONS_VERSION += 1
+        return options_dict
 
     def __enter__(self):
-        return
+        # Options are applied in __init__ (so a bare call sets them
+        # globally), but another set_options call may have overwritten
+        # them since; re-apply ours on entry (#300).
+        if _OPTIONS_VERSION != self._version:
+            self.old = {k: OPTIONS[k] for k in self._update}
+            self._apply_update(self._update)
+            self._version = _OPTIONS_VERSION
+        return self
 
     def __exit__(self, type, value, traceback):
         self._apply_update(self.old)

@@ -23,6 +23,7 @@ from typing import (
     overload,
 )
 
+import numpy as np
 import xarray as xr
 from xarray import DataArray, Dataset
 from xarray.core.groupby import GroupBy
@@ -2521,7 +2522,9 @@ class CFAccessor:
                     variable.attrs[attr] = " ".join(varlist)
         return self._maybe_to_dataarray(ds)
 
-    def guess_coord_axis(self, verbose: bool = False) -> DataArray | Dataset:
+    def guess_coord_axis(
+        self, verbose: bool = False, add_indexes: bool = False
+    ) -> DataArray | Dataset:
         """
         Automagically guesses X, Y, Z, T, latitude, longitude, and adds appropriate attributes.
 
@@ -2533,6 +2536,10 @@ class CFAccessor:
         ----------
         verbose : bool
             Print extra info to screen.
+        add_indexes : bool
+            If True, dimensions without a coordinate variable get one, filled
+            with ``np.arange(size)``, before guessing. Existing coordinate
+            variables are never replaced. Default is False.
 
         Returns
         -------
@@ -2540,6 +2547,14 @@ class CFAccessor:
             With appropriate attributes added.
         """
         obj = self._obj.copy(deep=False)
+        if add_indexes:
+            missing = {
+                dim: np.arange(size)
+                for dim, size in obj.sizes.items()
+                if dim not in obj.coords
+            }
+            if missing:
+                obj = obj.assign_coords(missing)
         for var in obj.coords.variables:
             var_is_coord = any(var in val for val in obj.cf.coordinates.values())
             if not var_is_coord and obj[var].ndim == 1 and _is_datetime_like(obj[var]):

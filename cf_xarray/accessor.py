@@ -932,6 +932,10 @@ def _guess_bounds(da, dim=None, out_dim="bounds"):
     Assumes equal spacing on either side of the coordinate label.
     This is a coarse approximation, especially for 2D bounds on curvilinear grids.
     """
+    longitude = (
+        da.dtype.kind in "ifu"
+        and da.attrs.get("units") in coordinate_criteria["longitude"]["units"]
+    )
     if dim is None:
         if da.ndim not in [1, 2]:
             raise ValueError(
@@ -944,11 +948,11 @@ def _guess_bounds(da, dim=None, out_dim="bounds"):
                 "Adding bounds with more than 2 dimensions is not supported."
             )
         elif len(dim) == 2:
-            return _guess_bounds_2d(da, dim).rename(bounds=out_dim)
+            return _guess_bounds_2d(da, dim, longitude=longitude).rename(bounds=out_dim)
         else:
             dim = dim[0]
 
-    return _guess_bounds_1d(da, dim).rename(bounds=out_dim)
+    return _guess_bounds_1d(da, dim, longitude=longitude).rename(bounds=out_dim)
 
 
 def _build_docstring(func):

@@ -8,7 +8,22 @@ import xarray as xr
 from xarray import DataArray
 
 
-def _guess_bounds_1d(da, dim):
+def _longitude_seams(delta, axis):
+    # Only wrap a large jump when an adjacent small step goes the opposite
+    # way. A monotonic line with a large gap need not have crossed a seam.
+    steps = np.moveaxis(delta, axis, -1)
+    candidate = (abs(steps) > 180) & (abs(steps) < 360)
+    if isinstance(candidate, np.ndarray) and not candidate.any():
+        return np.moveaxis(candidate, -1, axis)
+    left, right = steps[..., :-1], steps[..., 1:]
+    opposite = ((left > 0) & (right < 0)) | ((left < 0) & (right > 0))
+    empty = np.zeros_like(steps[..., :1], dtype=bool)
+    before = np.concatenate([empty, opposite & (abs(left) < 180)], axis=-1)
+    after = np.concatenate([opposite & (abs(right) < 180), empty], axis=-1)
+    return np.moveaxis(candidate & (before | after), -1, axis)
+
+
+def _guess_bounds_1d(da, dim, *, longitude=False):
     """
     Guess bounds values given a 1D coordinate variable.
     Assumes equal spacing on either side of the coordinate label.
@@ -17,6 +32,33 @@ def _guess_bounds_1d(da, dim):
     """
     if dim not in da.dims:
         (dim,) = da.cf.axes[dim]
+
+    if longitude and da.sizes[dim] > 1:
+        values = da.data.astype(np.float64) if da.dtype.kind in "iu" else da.data
+        axis = da.get_axis_num(dim)
+        values = np.moveaxis(values, axis, -1)
+        delta = np.diff(values, axis=-1)
+        seam = _longitude_seams(delta, -1)
+        # A lazy input never needs to be loaded to find its seam.
+        wrapped = not isinstance(seam, np.ndarray) or seam.any()
+        if wrapped:
+            delta = np.where(seam, delta - np.copysign(360, delta), delta)
+        lower = values - 0.5 * np.concatenate([delta[..., :1], delta], axis=-1)
+        upper = values + 0.5 * np.concatenate([delta, delta[..., -1:]], axis=-1)
+        if wrapped:
+            # Reuse the exact same number for both copies of a shared endpoint.
+            empty = np.zeros_like(seam[..., :1], dtype=bool)
+            at_left = np.concatenate([empty, seam], axis=-1)
+            previous = np.concatenate([upper[..., :1], upper[..., :-1]], axis=-1)
+            lower = np.where(at_left, previous, lower)
+        return xr.DataArray(
+            np.stack(
+                [np.moveaxis(lower, -1, axis), np.moveaxis(upper, -1, axis)], axis=-1
+            ),
+            dims=(*da.dims, "bounds"),
+            coords=da.coords,
+            name=da.name,
+        )
 
     bound_position = 0.5
 
@@ -36,13 +78,44 @@ def _guess_bounds_1d(da, dim):
     )
 
 
-def _guess_bounds_2d(da, dims):
+def _fix_longitude_vertices(grid, vertices):
+    """Interpolate wrapped, locally unambiguous vertices on one longitude branch."""
+    if np.ptp(grid) <= 180:
+        return
+    dy = _longitude_seams(np.diff(grid, axis=0), 0)
+    dx = _longitude_seams(np.diff(grid, axis=1), 1)
+    wrapped = dy[:, :-1] | dy[:, 1:] | dx[:-1, :] | dx[1:, :]
+    if not wrapped.any():
+        return
+
+    # At the edges, extrapolate from the nearest two rows or columns, just as
+    # for ordinary coordinates. Each vertex uses a single 2x2 stencil.
+    y, x = np.nonzero(np.pad(wrapped, 1, mode="edge"))
+    ny, nx = grid.shape
+    i, j = np.clip(y - 1, 0, ny - 2), np.clip(x - 1, 0, nx - 2)
+    points = np.stack([grid[i, j], grid[i, j + 1], grid[i + 1, j], grid[i + 1, j + 1]])
+    points -= 360 * np.rint((points - points[0]) / 360)
+    # Do not impose a longitude on a stencil surrounding a pole, or fill an
+    # incomplete stencil: in either case keep the original approximation.
+    use = np.ptp(points, axis=0) < 180
+    y, x = y[use], x[use]
+    fy, fx = y - i[use] - 0.5, x - j[use] - 0.5
+    a, b, c, d = points[:, use]
+    vertices[y, x] = (1 - fy) * ((1 - fx) * a + fx * b) + fy * ((1 - fx) * c + fx * d)
+
+
+def _guess_bounds_2d(da, dims, *, longitude=False):
     """
     Guess bounds values given a 2D coordinate variable.
     Assumes equal spacing on either side of the coordinate label.
     This is a coarse approximation, especially for curvilinear grids.
     Output has an added "bounds" dimension at the end.
     """
+    if longitude:
+        if da.dtype.kind in "iu":
+            da = da.astype(np.float64)
+        if da.chunks is not None:
+            da = da.compute()
     daX = _guess_bounds_1d(da, dims[0]).rename(bounds="Xbnds")
     daXY = _guess_bounds_1d(daX, dims[1]).rename(bounds="Ybnds")
     # At this point, we might have different corners for adjacent cells, we average them together to have a nice grid
@@ -52,58 +125,23 @@ def _guess_bounds_2d(da, dims):
         .transpose(*dims, "Xbnds", "Ybnds")
         .values
     )  # Tranpose for an easier notation
-    # Mean of the corners that should be the same point.
-    daXYm = np.stack(
-        (
-            # Lower left corner (mean of : upper right of the lower left cell, lower right of the upper left cell, and so on, ccw)
-            np.nanmean(
-                np.stack(
-                    (
-                        daXYp[:-2, :-2, 1, 1],
-                        daXYp[:-2, 1:-1, 1, 0],
-                        daXYp[1:-1, 1:-1, 0, 0],
-                        daXYp[1:-1, :-2, 0, 1],
-                    )
-                ),
-                axis=0,
-            ),
-            # Upper left corner
-            np.nanmean(
-                np.stack(
-                    (
-                        daXYp[:-2, 1:-1, 1, 1],
-                        daXYp[:-2, 2:, 1, 0],
-                        daXYp[1:-1, 2:, 0, 0],
-                        daXYp[1:-1, 1:-1, 0, 1],
-                    )
-                ),
-                axis=0,
-            ),
-            # Upper right
-            np.nanmean(
-                np.stack(
-                    (
-                        daXYp[1:-1, 1:-1, 1, 1],
-                        daXYp[1:-1, 2:, 1, 0],
-                        daXYp[2:, 2:, 0, 0],
-                        daXYp[2:, 1:-1, 0, 1],
-                    )
-                ),
-                axis=0,
-            ),
-            # Lower right
-            np.nanmean(
-                np.stack(
-                    (
-                        daXYp[1:-1, :-2, 1, 1],
-                        daXYp[1:-1, 1:-1, 1, 0],
-                        daXYp[2:, 1:-1, 0, 0],
-                        daXYp[2:, :-2, 0, 1],
-                    )
-                ),
-                axis=0,
-            ),
+    # Estimate each shared vertex once from the adjacent cells, in the same
+    # clockwise order for every cell which touches it.
+    vertices = np.nanmean(
+        np.stack(
+            [
+                daXYp[:-1, :-1, 1, 1],
+                daXYp[:-1, 1:, 1, 0],
+                daXYp[1:, 1:, 0, 0],
+                daXYp[1:, :-1, 0, 1],
+            ]
         ),
+        axis=0,
+    )
+    if longitude:
+        _fix_longitude_vertices(da.transpose(*dims).values, vertices)
+    daXYm = np.stack(
+        [vertices[:-1, :-1], vertices[:-1, 1:], vertices[1:, 1:], vertices[1:, :-1]],
         axis=-1,
     )
     return xr.DataArray(daXYm, dims=(*dims, "bounds"), coords=da.coords)

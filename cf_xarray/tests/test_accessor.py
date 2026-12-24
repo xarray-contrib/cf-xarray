@@ -876,6 +876,95 @@ def test_add_bounds(dims):
     _check_unchanged(original, ds)
 
 
+@pytest.mark.parametrize(
+    ("centers", "expected"),
+    [
+        ([170, -170, -150], [[160, 180], [180, -160], [-160, -140]]),
+        ([350, 10, 30], [[340, 360], [360, 20], [20, 40]]),
+        ([-150, -170, 170], [[-140, -160], [-160, -180], [-180, 160]]),
+    ],
+)
+def test_longitude_bounds_across_seam(centers, expected):
+    ds = xr.Dataset(coords={"lon": ("x", centers, {"units": "degrees_east"})})
+    np.testing.assert_array_equal(ds.cf.add_bounds("lon").lon_bounds, expected)
+
+
+def test_longitude_bounds_share_curvilinear_vertices():
+    y, x = np.mgrid[:4, :5]
+    continuous = 160 + 10 * x + 5 * y
+    ds = xr.Dataset(
+        coords={
+            "lon": (("y", "x"), (continuous + 180) % 360 - 180, {"units": "degree_E"}),
+            "unwrapped": (("y", "x"), continuous),
+        }
+    )
+    bounded = ds.cf.add_bounds(["lon", "unwrapped"])
+    # Angular midpoints should be independent of the storage convention.
+    values = bounded.lon_bounds.values
+    np.testing.assert_allclose(
+        (values - bounded.unwrapped_bounds.values + 180) % 360 - 180, 0
+    )
+    # Adjacent cells must contain numerically identical copies of a shared point.
+    np.testing.assert_array_equal(values[:-1, :-1, 2], values[1:, 1:, 0])
+    np.testing.assert_array_equal(values[:-1, 1:, 3], values[1:, :-1, 1])
+
+
+def test_chunked_longitude_bounds_share_endpoint():
+    da = pytest.importorskip("dask.array")
+    delayed = pytest.importorskip("dask").delayed
+
+    @delayed
+    def distant_chunk():
+        raise AssertionError("Inferring nearby bounds should not read this chunk")
+
+    centers = da.concatenate(
+        [
+            da.from_array(
+                np.array([170, -170, -150, -130, -110, -90, -70, -50]), chunks=2
+            ),
+            da.from_delayed(distant_chunk(), shape=(2,), dtype=int),
+        ]
+    )
+    ds = xr.Dataset(coords={"lon": ("x", centers, {"units": "degrees_east"})})
+    bounds = ds.cf.add_bounds("lon").lon_bounds
+    assert bounds.chunks is not None
+    np.testing.assert_array_equal(
+        bounds.isel(x=slice(3)).compute(), [[160, 180], [180, -160], [-160, -140]]
+    )
+
+
+def test_longitude_bounds_preserve_polar_winding():
+    y, x = np.mgrid[:4, :4] - 1.5
+    angles = np.degrees(np.arctan2(y, x)) % 360
+    ds = xr.Dataset(
+        coords={
+            "lon": (("y", "x"), angles, {"units": "degrees_east"}),
+            "linear": (("y", "x"), angles),
+        }
+    )
+    found = ds.cf.add_bounds(["lon", "linear"])
+    # The four center longitudes surround the pole; there is no unique local
+    # longitude branch for their common vertex. Keep the original convention.
+    assert found.lon_bounds.values[1, 1, 2] == found.linear_bounds.values[1, 1, 2]
+    transposed = (
+        ds.transpose().cf.add_bounds("lon").lon_bounds.values.transpose(1, 0, 2)
+    )
+    np.testing.assert_allclose(
+        (found.lon_bounds.values - transposed[:, :, [0, 3, 2, 1]] + 180) % 360 - 180,
+        0,
+        atol=1e-12,
+    )
+
+
+def test_monotonic_longitude_with_wide_gap():
+    ds = xr.Dataset(
+        coords={"lon": ("x", [10.0, 210.0, 250.0], {"units": "degrees_east"})}
+    )
+    np.testing.assert_array_equal(
+        ds.cf.add_bounds("lon").lon_bounds, [[-90, 110], [110, 230], [230, 270]]
+    )
+
+
 def test_add_bounds_preserves_array_type() -> None:
     # Test that the array type of the bounds variable is the same as the original variable.
     ds = airds

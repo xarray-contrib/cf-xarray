@@ -1714,6 +1714,26 @@ def test_guess_coord_axis(kind, names):
         assert dsnew[varname].attrs == ATTRS[kind]
 
 
+def test_guess_coord_axis_add_indexes() -> None:
+    from cf_xarray.accessor import ATTRS
+
+    da = xr.DataArray(np.ones((2, 3)), dims=("x", "y"))
+    # default: unindexed dims are left alone
+    assert "x" not in da.cf.guess_coord_axis().coords
+    dsnew = da.cf.guess_coord_axis(add_indexes=True)
+    assert dsnew.x.attrs == ATTRS["X"]
+    assert dsnew.y.attrs == ATTRS["Y"]
+    np.testing.assert_array_equal(dsnew.x.values, [0, 1])
+    np.testing.assert_array_equal(dsnew.y.values, [0, 1, 2])
+    # existing coordinate variables are not replaced
+    ds = xr.Dataset(
+        coords={"x": ("x", [10.0, 20.0])},
+        data_vars={"v": (("x", "y"), np.ones((2, 3)))},
+    )
+    dsnew = ds.cf.guess_coord_axis(add_indexes=True)
+    np.testing.assert_array_equal(dsnew.x.values, [10.0, 20.0])
+
+
 def test_guess_coord_axis_datetime() -> None:
     ds = xr.Dataset()
     ds["time"] = ("time", pd.date_range("2001-01-01", "2001-04-01"))

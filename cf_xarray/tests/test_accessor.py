@@ -876,6 +876,59 @@ def test_add_bounds(dims):
     _check_unchanged(original, ds)
 
 
+def test_add_bounds_longitude_crossing_antimeridian() -> None:
+    # Regression test: a regional grid crossing the antimeridian, stored
+    # in -180..180 notation, got ~155 degree wide seam cells from
+    # midpoints taken in array order across the jump.
+    attrs = {"standard_name": "longitude", "units": "degrees_east"}
+    expected = np.array(
+        [
+            [-185.0, -175.0],
+            [-175.0, -165.0],
+            [-165.0, -155.0],
+            [-155.0, -145.0],
+            [145.0, 155.0],
+            [155.0, 165.0],
+            [165.0, 175.0],
+        ]
+    )
+    ds = xr.Dataset(
+        coords={
+            "longitude": (
+                "longitude",
+                np.array([-180.0, -170.0, -160.0, -150.0, 150.0, 160.0, 170.0]),
+                attrs,
+            )
+        }
+    )
+    added = ds.cf.add_bounds("longitude")
+    np.testing.assert_allclose(added["longitude_bounds"].values, expected)
+
+    # Descending order keeps its direction, with the same cell widths.
+    ds = xr.Dataset(
+        coords={
+            "longitude": (
+                "longitude",
+                np.array([170.0, 160.0, 150.0, -150.0, -160.0, -170.0, -180.0]),
+                attrs,
+            )
+        }
+    )
+    bounds = ds.cf.add_bounds("longitude")["longitude_bounds"].values
+    np.testing.assert_allclose(np.abs(np.diff(bounds, axis=1)), 10.0)
+    np.testing.assert_allclose(bounds[0], [175.0, 165.0])
+    np.testing.assert_allclose(bounds[3], [-145.0, -155.0])
+
+    # A longitude axis without a jump is unaffected.
+    ds = xr.Dataset(
+        coords={"longitude": ("longitude", np.array([0.0, 10.0, 20.0]), attrs)}
+    )
+    np.testing.assert_allclose(
+        ds.cf.add_bounds("longitude")["longitude_bounds"].values,
+        [[-5.0, 5.0], [5.0, 15.0], [15.0, 25.0]],
+    )
+
+
 def test_add_bounds_preserves_array_type() -> None:
     # Test that the array type of the bounds variable is the same as the original variable.
     ds = airds

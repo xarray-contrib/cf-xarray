@@ -8,6 +8,69 @@ import xarray as xr
 from xarray import DataArray
 
 
+def _is_longitude(da) -> bool:
+    from .criteria import coordinate_criteria
+
+    criteria = coordinate_criteria["longitude"]
+    return any(da.attrs.get(attr) in values for attr, values in criteria.items())
+
+
+def _guess_longitude_bounds_1d(da, dim):
+    """
+    Guess bounds for a 1D longitude coordinate that crosses the
+    antimeridian, e.g. centres stored in -180..180 notation as
+    ``[-180, -170, -160, -150, 150, 160, 170]``.
+
+    Taking midpoints in array order would give the cells next to the
+    jump bounds spanning most of the globe. Instead the centres are
+    read on the circle, starting after the widest circular gap (the
+    part of the circle the grid does not cover), midpoints are taken
+    there, and each cell's bounds are returned on its own centre's
+    branch. Returns None if this does not apply.
+    """
+    if da.ndim != 1 or dim not in da.dims or da.size < 2:
+        return None
+    if not _is_longitude(da):
+        return None
+    if not isinstance(da.data, np.ndarray):
+        return None
+    try:
+        values = np.asarray(da.data, dtype=float)
+    except (TypeError, ValueError):
+        return None
+    if not np.all(np.isfinite(values)):
+        return None
+    if not np.any(np.abs(np.diff(values)) > 180):
+        return None
+
+    order = np.argsort(values)
+    sorted_values = values[order]
+    # Circular gaps between consecutive centres on the circle; the
+    # widest one is where the (regional) grid starts.
+    gaps = np.diff(np.concatenate([sorted_values, sorted_values[:1] + 360]))
+    start = int(np.argmax(gaps)) + 1
+    if gaps[start - 1] <= 180:
+        return None
+    rolled = np.roll(np.arange(values.size), -start)
+    centres = sorted_values[rolled].copy()
+    centres[values.size - start :] += 360
+
+    diff = np.diff(centres)
+    diff = np.concatenate([diff[:1], diff, diff[-1:]])
+    lower = centres - 0.5 * diff[:-1]
+    upper = centres + 0.5 * diff[1:]
+    bounds = np.stack([lower, upper], axis=-1)
+    # Back to the original order and branch of each centre.
+    bounds = bounds - (centres - sorted_values[rolled])[:, None]
+    result = np.empty_like(bounds)
+    result[order[rolled]] = bounds
+    if values[0] > values[-1]:
+        # Preserve the direction of a descending coordinate, as the
+        # regular (non-circular) guessing does.
+        result = result[:, ::-1]
+    return xr.DataArray(result, dims=(dim, "bounds"), coords=da.coords)
+
+
 def _guess_bounds_1d(da, dim):
     """
     Guess bounds values given a 1D coordinate variable.
@@ -17,6 +80,10 @@ def _guess_bounds_1d(da, dim):
     """
     if dim not in da.dims:
         (dim,) = da.cf.axes[dim]
+
+    longitude_bounds = _guess_longitude_bounds_1d(da, dim)
+    if longitude_bounds is not None:
+        return longitude_bounds.drop_attrs(deep=False)
 
     bound_position = 0.5
 

@@ -2368,6 +2368,43 @@ class TestFlags:
             res = flag_indep_uint16.cf.flags[name]
             np.testing.assert_equal(res.to_numpy(), expected[i])
 
+    def test_flag_wide_masks(self) -> None:
+        # Top bit of a uint32 with mask + value.
+        da = xr.DataArray(
+            np.array([2**31, 0, 2**31 | 1], dtype=np.uint32),
+            dims=("time",),
+            attrs={
+                "flag_meanings": "high low",
+                "flag_masks": [2**31, 1],
+                "flag_values": [2**31, 1],
+            },
+            name="flag_var",
+        )
+        np.testing.assert_equal(da.cf.flags["high"].to_numpy(), [True, False, True])
+        np.testing.assert_equal(da.cf.flags["low"].to_numpy(), [False, False, True])
+
+        # Mask wider than 32 bits, mask only.
+        da = xr.DataArray(
+            np.array([1 << 32, 0, (1 << 32) | 2], dtype=np.int64),
+            dims=("time",),
+            attrs={"flag_meanings": "wide two", "flag_masks": [1 << 32, 2]},
+            name="flag_var",
+        )
+        np.testing.assert_equal(da.cf.flags["wide"].to_numpy(), [True, False, True])
+
+        # Top bit of a uint64 with mask + value.
+        da = xr.DataArray(
+            np.array([1 << 63, 0], dtype=np.uint64),
+            dims=("time",),
+            attrs={
+                "flag_meanings": "top",
+                "flag_masks": [1 << 63],
+                "flag_values": [1 << 63],
+            },
+            name="flag_var",
+        )
+        np.testing.assert_equal(da.cf.flags["top"].to_numpy(), [True, False])
+
     def test_flag_mix(self) -> None:
         expected = [
             [False, False, True, True, False, False, True, True],  # flag 1

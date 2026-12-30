@@ -3599,11 +3599,17 @@ class CFDataArrayAccessor(CFAccessor):
                 flags_reduced.append(flag)
 
         if len(masks) > 0:  # If independant masks are left
-            # We cast both masks and flag variable as integers to make the
-            # bitwise comparison. We could probably restrict the integer size
-            # but it's difficult to make it safely for mixed type flags.
-            bit_mask = DataArray(masks, dims=["_mask"]).astype("i")
-            x = self._obj.astype("i")
+            # Cast both masks and flag variable to 64-bit integers for the
+            # bitwise comparison. Casting to 32-bit ("i") truncates masks
+            # wider than 32 bits and makes the top bit of a uint32 compare
+            # unequal to its (positive) flag_value. Unsigned data with
+            # non-negative masks needs uint64 so the top bit stays positive.
+            if self._obj.dtype.kind == "u" and all(mask >= 0 for mask in masks):
+                dtype = "uint64"
+            else:
+                dtype = "int64"
+            bit_mask = DataArray(masks, dims=["_mask"]).astype(dtype)
+            x = self._obj.astype(dtype)
             bit_comp = x & bit_mask
 
             for i, (flag, value) in enumerate(zip(flags_reduced, values, strict=False)):

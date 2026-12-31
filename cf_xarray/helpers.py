@@ -18,6 +18,12 @@ def _guess_bounds_1d(da, dim):
     if dim not in da.dims:
         (dim,) = da.cf.axes[dim]
 
+    if da.sizes[dim] < 2:
+        raise ValueError(
+            f"Cannot guess bounds along {dim!r}: at least 2 points are required,"
+            f" but it has {da.sizes[dim]}."
+        )
+
     bound_position = 0.5
 
     diff = da.diff(dim).pad({dim: (1, 1)}, mode="edge")

@@ -2693,3 +2693,18 @@ def test_geometry_association(geometry_ds):
         cf_ds.cf[["point"]],
         expected.set_coords(["node_count", "x", "y", "crd_x", "crd_y"]),
     )
+
+
+def test_add_bounds_needs_two_points() -> None:
+    # Guessing bounds needs a neighbour on each side; a single point has none.
+    ds = xr.Dataset(
+        coords={
+            "lon": (
+                "lon",
+                [10.0],
+                {"standard_name": "longitude", "units": "degrees_east"},
+            )
+        }
+    )
+    with pytest.raises(ValueError, match="at least 2 points are required"):
+        ds.cf.add_bounds("lon")

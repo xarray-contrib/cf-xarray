@@ -114,6 +114,13 @@ def decode_compress_to_multi_index(encoded, idxnames=None):
                 dim: encoded[dim].isel({dim: xr.Variable(data=index, dims=idxname)})
                 for dim, index in zip(names, indices, strict=False)
             }
+            # A data variable may use one of the level names as its own
+            # dimension. ``Dataset`` creates a default index for that
+            # dimension, which prevents replacing it with the decoded
+            # MultiIndex level coordinate.
+            indexed_names = set(names) & set(decoded.indexes)
+            if indexed_names:
+                decoded = decoded.drop_indexes(indexed_names)
             decoded = decoded.assign_coords(variables).set_xindex(
                 names, PandasMultiIndex
             )

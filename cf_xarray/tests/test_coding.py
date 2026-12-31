@@ -63,3 +63,18 @@ def test_compression_by_gathering_multi_index_roundtrip(mindex, idxnames):
     dataset[dim].attrs["compress"] = "lat lon"
     with pytest.raises(ValueError):
         cfxr.encode_multi_index_as_compress(dataset, idxnames)
+
+
+def test_compression_decode_allows_variables_on_multiindex_levels():
+    index = pd.MultiIndex.from_product([["a", "b"], [1, 2]], names=("lat", "lon"))
+    dataset = xr.Dataset(
+        {"landsoilt": ("landpoint", np.arange(4, dtype=float))},
+        {"landpoint": index},
+    )
+    dataset["var_with_lat"] = xr.DataArray([10, 20], dims="lat")
+
+    encoded = cfxr.encode_multi_index_as_compress(dataset, "landpoint")
+    decoded = cfxr.decode_compress_to_multi_index(encoded, "landpoint")
+
+    np.testing.assert_array_equal(decoded["var_with_lat"], dataset["var_with_lat"])
+    assert decoded["landpoint"].to_index().names == ["lat", "lon"]
